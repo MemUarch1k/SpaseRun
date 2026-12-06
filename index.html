@@ -127,38 +127,13 @@
       saveAll();
     }
 
-    // --- ТИПЫ ТУРЕЛЕЙ ДЛЯ РЕЖИМА ОБОРОНЫ ---
-    const DEFENSE_TURRET_TYPES = [
-      {
-        id: 'laser',
-        name: 'Лазерная пушка',
-        cost: 50,
-        desc: 'Стреляет очередями по 3 выстрела. Быстрая, надёжная.',
-        color: '#00ffcc',
-        fireRate: 0.6,
-        damage: 2,
-        bulletSpeed: 600
-      },
-      {
-        id: 'railgun',
-        name: 'Рельсотрон',
-        cost: 120,
-        desc: 'Мощный луч, размахивающийся веером раз в 3 секунды. Бьёт по площади.',
-        color: '#ff6b6b',
-        fireRate: 3.0,
-        damage: 8,
-        bulletSpeed: 0,
-        isRailgun: true
-      }
-    ];
-
     // --- НАСТРОЙКИ / СТАТИСТИКА / КОШЕЛЁК ---
     const defaultSettings = {
       difficulty: 1, masterVol: 1.0, musicVol: 0.3, sfxShoot: 0.5, sfxExplosion: 0.5, sfxBoss: 0.5, sfxUI: 0.5,
       custom: { score: 0.35, spawn: 0.5, speed: 0.5, bossHp: 0.5, bossCd: 0.5, orb: 0.5, maxAst: 0.45 }
     };
     let settings = JSON.parse(JSON.stringify(defaultSettings));
-    const defaultStats = { bestScore: 0, maxCombo: 0, bossesKilled: 0, asteroidsDestroyed: 0, totalTime: 0, totalCoins: 0, runs: 0, defenseWaves: 0 };
+    const defaultStats = { bestScore: 0, maxCombo: 0, bossesKilled: 0, asteroidsDestroyed: 0, totalTime: 0, totalCoins: 0, runs: 0 };
     let stats = JSON.parse(JSON.stringify(defaultStats));
     const defaultWallet = { coins: 0 };
     let wallet = JSON.parse(JSON.stringify(defaultWallet));
@@ -288,8 +263,6 @@
         case 'click': playTone({ freq: 600, endFreq: 800, duration: 0.05, type: 'sine', volume: 0.25, category: 'ui' }); break;
         case 'upgrade': playTone({ freq: 400, endFreq: 700, duration: 0.09, type: 'triangle', volume: 0.35, category: 'ui' }); playTone({ freq: 700, endFreq: 1100, duration: 0.12, type: 'triangle', volume: 0.3, delay: 0.08, category: 'ui' }); break;
         case 'shieldDestroy': playNoise({ duration: 0.4, volume: 0.5, lowpass: 400, category: 'explosion' }); playTone({ freq: 200, endFreq: 50, duration: 0.4, type: 'sawtooth', volume: 0.4, category: 'explosion' }); break;
-        case 'mine': playTone({ freq: 300, endFreq: 600, duration: 0.1, type: 'triangle', volume: 0.3, category: 'ui' }); break;
-        case 'railgun': playNoise({ duration: 0.3, volume: 0.4, lowpass: 600, category: 'shoot' }); playTone({ freq: 150, endFreq: 80, duration: 0.3, type: 'sawtooth', volume: 0.35, category: 'shoot' }); break;
       }
     }
 
@@ -351,16 +324,6 @@
     let keys = {};
     let player, bullets, enemyLasers, asteroids, orbs, particles, stars, bossShips;
 
-    // Режим Обороны
-    let defenseMode = false;
-    let defenseWave = 0;
-    let defenseEnemies = [];
-    let defenseResources = 0;
-    let defenseTurretSlots = [];
-    let defenseMine = null;
-    let defenseWallX = 420; // Позиция вертикальной стены (дальше от игрока)
-    let defenseChoosingSlot = null; // Индекс слота, который сейчас выбирается
-
     let score, time, boss, bossNumber, nextBossScore, spawnTimer, orbTimer, idCounter, gameOver;
     let combo, comboTimer, screenShake, warningTimer, maxCombo;
     let runStats, upgradeChoices = [];
@@ -389,13 +352,10 @@
         damageBonus: 0, fireRateMult: 1.0, comboDuration: 3.0, coinMult: 1.0, trailTimer: 0
       };
       bullets = []; enemyLasers = []; asteroids = []; orbs = []; particles = []; bossShips = [];
-      defenseEnemies = [];
       score = 0; time = 0; boss = null; bossNumber = 0; nextBossScore = BOSS_EVERY;
       spawnTimer = 0.8; orbTimer = 4; idCounter = 1; gameOver = false;
       combo = 1; comboTimer = 0; screenShake = 0; warningTimer = 0; maxCombo = 1;
       upgradeChoices = [];
-      defenseMode = false; defenseWave = 0; defenseResources = 0;
-      defenseMine = null; defenseChoosingSlot = null;
       resetRunStats();
     }
     reset();
@@ -411,13 +371,8 @@
       if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
       keys[e.code] = true;
       if (e.code === 'Escape') {
-        if (defenseChoosingSlot !== null) {
-          defenseChoosingSlot = null; // Закрыть меню выбора
-        } else if (gameState === 'help') {
-          gameState = 'settings';
-        } else if (gameState !== 'menu' && gameState !== 'upgrade') {
-          gameState = 'menu'; screenShake = 0; defenseMode = false;
-        }
+        if (gameState === 'help') gameState = 'settings';
+        else if (gameState !== 'menu' && gameState !== 'upgrade') { gameState = 'menu'; screenShake = 0; }
         return;
       }
       if (e.code === 'KeyM') { soundEnabled = !soundEnabled; updateMasterVolume(); return; }
@@ -439,74 +394,7 @@
     canvas.addEventListener('mousedown', (e) => {
       ensureAudio();
       clicked = true;
-      const rect = canvas.getBoundingClientRect();
-      const clickX = (e.clientX - rect.left) * (W / rect.width);
-      const clickY = (e.clientY - rect.top) * (H / rect.height);
-
-      if (defenseMode && gameState === 'playing') {
-        // Если открыто меню выбора турели - обрабатываем клик по нему
-        if (defenseChoosingSlot !== null) {
-          handleTurretMenuClick(clickX, clickY);
-          return;
-        }
-        
-        // Иначе проверяем клик по слотам
-        for (let i = 0; i < defenseTurretSlots.length; i++) {
-          const slot = defenseTurretSlots[i];
-          if (Math.hypot(clickX - slot.x, clickY - slot.y) < 30) {
-            if (!slot.turret) {
-              defenseChoosingSlot = i; // Открываем меню выбора
-              playSound('click');
-            }
-            break;
-          }
-        }
-      }
     });
-
-    // Обработка клика по меню выбора турели
-    function handleTurretMenuClick(x, y) {
-      const menuX = W / 2 - 250;
-      const menuY = H / 2 - 150;
-      const menuW = 500;
-      const menuH = 300;
-
-      // Проверка клика по типам турелей
-      for (let i = 0; i < DEFENSE_TURRET_TYPES.length; i++) {
-        const type = DEFENSE_TURRET_TYPES[i];
-        const cardX = menuX + 30 + i * 220;
-        const cardY = menuY + 90;
-        const cardW = 200;
-        const cardH = 170;
-
-        if (x >= cardX && x <= cardX + cardW && y >= cardY && y <= cardY + cardH) {
-          const slot = defenseTurretSlots[defenseChoosingSlot];
-          if (defenseResources >= type.cost) {
-            defenseResources -= type.cost;
-            slot.turret = {
-              type: type.id,
-              level: 1,
-              cooldown: 0,
-              x: slot.x,
-              y: slot.y,
-              railgunAngle: 0,
-              railgunSweeping: false,
-              railgunSweepTimer: 0
-            };
-            playSound('upgrade');
-          } else {
-            playSound('shieldHit');
-          }
-          defenseChoosingSlot = null;
-          return;
-        }
-      }
-
-      // Клик вне меню - закрыть
-      if (!(x >= menuX && x <= menuX + menuW && y >= menuY && y <= menuY + menuH)) {
-        defenseChoosingSlot = null;
-      }
-    }
 
     // --- СПОСОБНОСТИ ---
     function activateSlow() {
@@ -754,95 +642,6 @@
       }
     }
 
-    // --- РЕЖИМ ОБОРОНЫ ---
-    function startDefenseMode() {
-      reset();
-      defenseMode = true;
-      defenseWave = 1;
-      defenseResources = 100;
-      
-      // Шахта в безопасной зоне слева (не залезает на турели)
-      defenseMine = {
-        x: 80,
-        y: H / 2,
-        r: 30,
-        hp: 100,
-        maxHp: 100,
-        phase: 0,
-        baseY: H / 2
-      };
-      
-      // Слоты для турелей - расположены между игроком и стеной
-      // Шахта на x=80, турели на x=180-280, стена на x=420
-      defenseTurretSlots = [
-        { x: 200, y: 100, turret: null },
-        { x: 200, y: 270, turret: null },
-        { x: 200, y: 440, turret: null },
-        { x: 320, y: 180, turret: null },
-        { x: 320, y: 360, turret: null }
-      ];
-
-      player.x = 100;
-      player.y = H / 2;
-      
-      gameState = 'playing';
-      spawnDefenseWave();
-    }
-
-    function spawnDefenseWave() {
-      const enemyCount = 3 + defenseWave; // Меньше врагов за волну
-      
-      for (let i = 0; i < enemyCount; i++) {
-        setTimeout(() => {
-          if (!defenseMode || gameState !== 'playing') return;
-          
-          // Типы врагов: scout (обычный), heavy (прочный), shooter (стреляющий)
-          const roll = Math.random();
-          let type;
-          if (roll < 0.15) {
-            type = 'shooter'; // 15% - стреляющие (редкие)
-          } else if (roll < 0.40) {
-            type = 'heavy'; // 25% - тяжёлые
-          } else {
-            type = 'scout'; // 60% - обычные
-          }
-          
-          // ОЧЕНЬ МЕДЛЕННЫЕ враги: базовая скорость 12-18, рост +0.8 за волну
-          let speed, hp, r, color;
-          if (type === 'heavy') {
-            speed = 10 + defenseWave * 0.8;
-            hp = 5 + defenseWave;
-            r = 25;
-            color = '#ff6b6b';
-          } else if (type === 'shooter') {
-            speed = 12 + defenseWave * 0.8;
-            hp = 3 + defenseWave;
-            r = 20;
-            color = '#e056fd';
-          } else {
-            speed = 15 + defenseWave * 0.8;
-            hp = 2 + Math.floor(defenseWave / 2);
-            r = 16;
-            color = '#ffa500';
-          }
-          
-          defenseEnemies.push({
-            id: idCounter++,
-            type: type,
-            x: W + 50 + i * 60, // Разнесены по X чтобы не летели кучей
-            y: rand(80, H - 80),
-            vx: -speed,
-            vy: rand(-8, 8),
-            hp: hp,
-            maxHp: hp,
-            r: r,
-            shootTimer: rand(3, 5), // Стреляют редко
-            color: color
-          });
-        }, i * 2500); // 2.5 секунды между спавном
-      }
-    }
-
     // --- ОБНОВЛЕНИЕ ---
     function updateDrone(dt) {
       if (player.droneTime <= 0) return;
@@ -868,14 +667,8 @@
       if (comboTimer > 0) { comboTimer -= dt; if (comboTimer <= 0) combo = 1; }
       if (warningTimer > 0) warningTimer -= dt;
 
-      // Если открыто меню выбора турели - игра на паузе
-      if (defenseChoosingSlot !== null) {
-        updateParticles(dt);
-        return;
-      }
-
       const diff = getDifficulty();
-      if (!gameOver && !boss && !defenseMode) score += diff.scoreRate * dt;
+      if (!gameOver && !boss) score += diff.scoreRate * dt;
       if (!gameOver) runStats.time += dt;
       const timeScale = player.slowActive > 0 ? 0.35 : 1;
       const wdt = dt * timeScale;
@@ -905,212 +698,96 @@
         }
       }
 
-      if (defenseMode) {
-        // Ограничиваем игрока зоной слева от стены
-        player.x = clamp(player.x, 50, defenseWallX - 40);
-        player.y = clamp(player.y, 50, H - 50);
-      } else {
-        player.x = clamp(player.x, 25, W - 25);
-        player.y = clamp(player.y, 25, H - 25);
-      }
+      player.x = clamp(player.x, 25, W - 25);
+      player.y = clamp(player.y, 25, H - 25);
 
       if ((keys.Space) && player.cooldown <= 0) shoot();
       updateDrone(dt);
 
-      // Режим Обороны
-      if (defenseMode) {
-        // Обновление шахты
-        if (defenseMine) {
-          defenseMine.phase += dt;
-          defenseMine.y = defenseMine.baseY + Math.sin(defenseMine.phase * 2) * 8;
+      if (!boss) {
+        spawnTimer -= wdt;
+        if (spawnTimer <= 0) {
+          spawnAsteroid();
+          if (score > 20000 && Math.random() < 0.25) spawnAsteroid();
+          spawnTimer = Math.max(0.35, 1.2 * diff.spawnMult - score / 200000);
         }
-        
-        // Обновление врагов
-        for (let i = defenseEnemies.length - 1; i >= 0; i--) {
-          const enemy = defenseEnemies[i];
-          
-          enemy.x += enemy.vx * dt;
-          enemy.y += enemy.vy * dt;
-          
-          if (enemy.y < 50 || enemy.y > H - 50) enemy.vy *= -1;
-          
-          // Стрельба ТОЛЬКО для типа shooter
-          if (enemy.type === 'shooter') {
-            enemy.shootTimer -= dt;
-            if (enemy.shootTimer <= 0 && enemy.x < W - 100 && enemy.x > defenseWallX + 50) {
-              enemy.shootTimer = rand(3.5, 5.5);
-              
-              const angle = Math.atan2(player.y - enemy.y, player.x - enemy.x);
-              enemyLasers.push({
-                x: enemy.x, y: enemy.y,
-                vx: Math.cos(angle) * 120, vy: Math.sin(angle) * 120,
-                r: 4, color: '#e056fd', isMiniMeteor: false
-              });
-              playSound('enemyShoot');
-            }
-          }
-          
-          // Проверка столкновения с вертикальной стеной
-          if (enemy.x < defenseWallX + 15) {
-            defenseEnemies.splice(i, 1);
-            addParticles(enemy.x, enemy.y, enemy.color, 15);
-            playSound('explosion');
-            continue;
-          }
-          
-          // Столкновение с игроком
-          if (dist(enemy, player) < enemy.r + player.r) {
-            defenseEnemies.splice(i, 1);
-            hitPlayer();
-            addParticles(enemy.x, enemy.y, enemy.color, 15);
-            playSound('explosion');
-          }
-        }
-        
-        // Обновление турелей
-        for (const slot of defenseTurretSlots) {
-          if (!slot.turret) continue;
-          
-          const turret = slot.turret;
-          const turretType = DEFENSE_TURRET_TYPES.find(t => t.id === turret.type);
-          turret.cooldown -= dt;
-          
-          if (turretType.isRailgun) {
-            // Рельсотрон: раз в fireRate секунд делает веерный выстрел
-            if (turret.cooldown <= 0 && defenseEnemies.length > 0) {
-              turret.cooldown = turretType.fireRate;
-              
-              // Находим центральный угол к ближайшему врагу
-              let target = null, best = 999999;
-              for (const enemy of defenseEnemies) {
-                const d = Math.hypot(enemy.x - turret.x, enemy.y - turret.y);
-                if (d < best) { best = d; target = enemy; }
-              }
-              
-              if (target) {
-                const centerAngle = Math.atan2(target.y - turret.y, target.x - turret.x);
-                const sweepCount = 5; // 5 лучей веером
-                const sweepSpread = 0.5; // Разброс веера в радианах
-                
-                for (let i = 0; i < sweepCount; i++) {
-                  const t = sweepCount === 1 ? 0.5 : i / (sweepCount - 1);
-                  const angle = centerAngle + (t - 0.5) * sweepSpread;
-                  
-                  // Рельсотрон создаёт длинный луч
-                  bullets.push({
-                    x: turret.x, y: turret.y,
-                    vx: Math.cos(angle) * 900,
-                    vy: Math.sin(angle) * 900,
-                    r: 4, dmg: turretType.damage,
-                    color: turretType.color,
-                    pierce: true, hit: [], hitBoss: false,
-                    isRailgun: true, life: 0.5
-                  });
-                }
-                playSound('railgun');
-              }
-            }
-          } else {
-            // Обычная лазерная турель
-            if (turret.cooldown <= 0 && defenseEnemies.length > 0) {
-              let target = null, best = 999999;
-              for (const enemy of defenseEnemies) {
-                const d = Math.hypot(enemy.x - turret.x, enemy.y - turret.y);
-                if (d < best) { best = d; target = enemy; }
-              }
-              
-              if (target) {
-                turret.cooldown = turretType.fireRate;
-                const angle = Math.atan2(target.y - turret.y, target.x - turret.x);
-                bullets.push({
-                  x: turret.x, y: turret.y,
-                  vx: Math.cos(angle) * turretType.bulletSpeed,
-                  vy: Math.sin(angle) * turretType.bulletSpeed,
-                  r: 3, dmg: turretType.damage,
-                  color: turretType.color,
-                  pierce: false, hit: [], hitBoss: false
-                });
-                playSound('shoot');
-              }
-            }
-          }
-        }
-        
-        // Проверка конца волны
-        if (defenseEnemies.length === 0 && defenseWave > 0) {
-          defenseWave++;
-          defenseResources += 50;
-          stats.defenseWaves = Math.max(stats.defenseWaves, defenseWave - 1);
-          saveAll();
-          
-          if (defenseWave <= 10) {
-            setTimeout(() => spawnDefenseWave(), 4000);
-          }
-        }
-      }
+      } else spawnTimer = 0.5;
 
-      if (!defenseMode) {
-        if (!boss) {
-          spawnTimer -= wdt;
-          if (spawnTimer <= 0) {
-            spawnAsteroid();
-            if (score > 20000 && Math.random() < 0.25) spawnAsteroid();
-            spawnTimer = Math.max(0.35, 1.2 * diff.spawnMult - score / 200000);
-          }
-        } else spawnTimer = 0.5;
-
-        orbTimer -= dt;
-        if (orbTimer <= 0) { spawnOrb(W + 30, rand(60, H - 60)); orbTimer = rand(5, 9) / diff.orbMult; }
-        if (!boss && score >= nextBossScore) spawnBoss();
-      }
+      orbTimer -= dt;
+      if (orbTimer <= 0) { spawnOrb(W + 30, rand(60, H - 60)); orbTimer = rand(5, 9) / diff.orbMult; }
+      if (!boss && score >= nextBossScore) spawnBoss();
 
       for (let i = bullets.length - 1; i >= 0; i--) {
         const b = bullets[i];
         b.x += b.vx * dt; b.y += b.vy * dt;
-        
-        // Для рельсотронных лучей - ограничиваем время жизни
-        if (b.isRailgun) {
-          b.life -= dt;
-          if (b.life <= 0) { bullets.splice(i, 1); continue; }
-        }
-
         if (b.x > W + 70 || b.x < -70 || b.y < -70 || b.y > H + 70) bullets.splice(i, 1);
       }
 
       for (let i = enemyLasers.length - 1; i >= 0; i--) {
         const l = enemyLasers[i];
+        if (l.isMiniMeteor && l.state === 'freeze') {
+          l.freezeTimer -= wdt;
+          if (l.freezeTimer <= 0) {
+            l.state = 'fly'; l.targetX = player.x; l.targetY = player.y;
+            const dx = l.targetX - l.x, dy = l.targetY - l.y, d = Math.hypot(dx, dy) || 1;
+            l.vx = (dx / d) * 270; l.vy = (dy / d) * 270; playSound('meteorLaunch');
+          }
+          continue;
+        }
+        if (l.isMiniMeteor && l.state === 'charging') {
+          l.chargeTimer -= wdt;
+          if (l.chargeTimer <= 0) { l.state = 'infinity'; l.infPhase = 0; }
+          continue;
+        }
+        if (l.isMiniMeteor && l.state === 'infinity') {
+          l.life -= wdt; l.infPhase += wdt * 2.5;
+          const t = l.infPhase, sinT = Math.sin(t), cosT = Math.cos(t), denom = 1 + sinT * sinT;
+          l.x = l.infCenterX + (l.infScale * cosT) / denom;
+          l.y = l.infCenterY + (l.infScale * sinT * cosT) / denom;
+          const dx = player.x - l.infCenterX, dy = player.y - l.infCenterY, d = Math.hypot(dx, dy) || 1;
+          l.infCenterX += (dx / d) * 30 * wdt; l.infCenterY += (dy / d) * 30 * wdt;
+          if (l.life <= 0) { if (boss) boss.miniMeteorsAlive--; enemyLasers.splice(i, 1); }
+          continue;
+        }
+        if (l.isMiniMeteor && l.state === 'fly') {
+          l.life -= wdt;
+          const dx = player.x - l.x, dy = player.y - l.y, d = Math.hypot(dx, dy) || 1;
+          l.vx += (dx / d) * 110 * wdt; l.vy += (dy / d) * 110 * wdt;
+          const sp = Math.hypot(l.vx, l.vy);
+          if (sp > 340) { l.vx *= 340 / sp; l.vy *= 340 / sp; }
+        }
         l.x += l.vx * wdt; l.y += l.vy * wdt;
-        if (l.x < -170 || l.x > W + 170 || l.y < -170 || l.y > H + 170) enemyLasers.splice(i, 1);
+        const outside = l.x < -170 || l.x > W + 170 || l.y < -170 || l.y > H + 170;
+        const expired = l.isMiniMeteor && l.state === 'fly' && l.life <= 0;
+        if (outside || expired) { if (l.isMiniMeteor && boss) boss.miniMeteorsAlive--; enemyLasers.splice(i, 1); }
       }
 
-      if (!defenseMode) {
-        for (let i = asteroids.length - 1; i >= 0; i--) {
-          const a = asteroids[i];
-          if (a.type === 'purple' && a.homingTimer > 0) {
-            a.homingTimer -= wdt;
-            const dx = player.x - a.x, dy = player.y - a.y, d = Math.hypot(dx, dy) || 1;
-            a.vx += (dx / d) * 300 * wdt; a.vy += (dy / d) * 300 * wdt;
-            const sp = Math.hypot(a.vx, a.vy);
-            if (sp > 220 * diff.speedMult) { a.vx *= (220 * diff.speedMult) / sp; a.vy *= (220 * diff.speedMult) / sp; }
-          }
-          if (a.type === 'yellow') {
-            a.zigTimer -= wdt;
-            if (a.zigTimer <= 0) { a.vy = -a.vy + rand(-50, 50); a.vy = clamp(a.vy, -220, 220); a.zigTimer = 0.4; }
-          }
-          a.x += a.vx * wdt; a.y += a.vy * wdt;
-          if (a.y < a.r + 2 || a.y > H - a.r - 2) a.vy *= -1;
-          if (a.type === 'orange') {
-            a.shootTimer -= wdt;
-            if (a.shootTimer <= 0 && a.x < W + 20 && a.x > player.x + 50) {
-              a.shootTimer = rand(1.3, 2.2);
-              enemyLasers.push({ x: a.x, y: a.y, vx: -280, vy: 0, r: 5, color: '#ff5030', isMiniMeteor: false });
-              enemyLasers.push({ x: a.x, y: a.y, vx: -170, vy: 180, r: 4, color: '#ff8c30', isMiniMeteor: false });
-              enemyLasers.push({ x: a.x, y: a.y, vx: -170, vy: -180, r: 4, color: '#ff8c30', isMiniMeteor: false });
-              playSound('enemyShoot');
-            }
-          }
-          if (a.x < -110 || a.x > W + 150) asteroids.splice(i, 1);
+      for (let i = asteroids.length - 1; i >= 0; i--) {
+        const a = asteroids[i];
+        if (a.type === 'purple' && a.homingTimer > 0) {
+          a.homingTimer -= wdt;
+          const dx = player.x - a.x, dy = player.y - a.y, d = Math.hypot(dx, dy) || 1;
+          a.vx += (dx / d) * 300 * wdt; a.vy += (dy / d) * 300 * wdt;
+          const sp = Math.hypot(a.vx, a.vy);
+          if (sp > 220 * diff.speedMult) { a.vx *= (220 * diff.speedMult) / sp; a.vy *= (220 * diff.speedMult) / sp; }
         }
+        if (a.type === 'yellow') {
+          a.zigTimer -= wdt;
+          if (a.zigTimer <= 0) { a.vy = -a.vy + rand(-50, 50); a.vy = clamp(a.vy, -220, 220); a.zigTimer = 0.4; }
+        }
+        a.x += a.vx * wdt; a.y += a.vy * wdt;
+        if (a.y < a.r + 2 || a.y > H - a.r - 2) a.vy *= -1;
+        if (a.type === 'orange') {
+          a.shootTimer -= wdt;
+          if (a.shootTimer <= 0 && a.x < W + 20 && a.x > player.x + 50) {
+            a.shootTimer = rand(1.3, 2.2);
+            enemyLasers.push({ x: a.x, y: a.y, vx: -280, vy: 0, r: 5, color: '#ff5030', isMiniMeteor: false });
+            enemyLasers.push({ x: a.x, y: a.y, vx: -170, vy: 180, r: 4, color: '#ff8c30', isMiniMeteor: false });
+            enemyLasers.push({ x: a.x, y: a.y, vx: -170, vy: -180, r: 4, color: '#ff8c30', isMiniMeteor: false });
+            playSound('enemyShoot');
+          }
+        }
+        if (a.x < -110 || a.x > W + 150) asteroids.splice(i, 1);
       }
 
       for (let i = orbs.length - 1; i >= 0; i--) {
@@ -1193,40 +870,6 @@
       for (let i = bullets.length - 1; i >= 0; i--) {
         const b = bullets[i]; let removed = false;
 
-        if (defenseMode) {
-          for (let j = defenseEnemies.length - 1; j >= 0; j--) {
-            const enemy = defenseEnemies[j];
-            if (dist(b, enemy) < b.r + enemy.r) {
-              enemy.hp -= b.dmg;
-              addParticles(b.x, b.y, enemy.color, 5);
-              if (!b.pierce) { bullets.splice(i, 1); removed = true; }
-              if (enemy.hp <= 0) {
-                defenseResources += 10;
-                addParticles(enemy.x, enemy.y, enemy.color, 20);
-                defenseEnemies.splice(j, 1);
-                playSound('explosion');
-              }
-              if (removed) break;
-            }
-          }
-          
-          // Столкновение с шахтой
-          if (defenseMine && dist(b, defenseMine) < b.r + defenseMine.r) {
-            defenseMine.hp -= b.dmg;
-            addParticles(b.x, b.y, '#95a5a6', 3);
-            if (!b.pierce) { bullets.splice(i, 1); removed = true; }
-            if (defenseMine.hp <= 0) {
-              defenseResources += 50;
-              defenseMine.hp = defenseMine.maxHp;
-              addParticles(defenseMine.x, defenseMine.y, '#f1c40f', 30);
-              playSound('mine');
-            }
-            if (removed) continue;
-          }
-          
-          if (removed) continue;
-        }
-
         for (let j = bossShips.length - 1; j >= 0; j--) {
           const ship = bossShips[j];
           if (ship.vulnerable && dist(b, ship) < b.r + ship.r) {
@@ -1261,14 +904,13 @@
 
       for (let i = enemyLasers.length - 1; i >= 0; i--) {
         const l = enemyLasers[i];
-        if (dist(l, player) < l.r + player.r) { enemyLasers.splice(i, 1); hitPlayer(); }
+        if (l.isMiniMeteor && l.state === 'freeze') continue;
+        if (dist(l, player) < l.r + player.r) { if (l.isMiniMeteor && boss) boss.miniMeteorsAlive--; enemyLasers.splice(i, 1); hitPlayer(); }
       }
 
-      if (!defenseMode) {
-        for (let i = asteroids.length - 1; i >= 0; i--) {
-          const a = asteroids[i];
-          if (dist(a, player) < a.r + player.r) { destroyAsteroid(i); hitPlayer(); }
-        }
+      for (let i = asteroids.length - 1; i >= 0; i--) {
+        const a = asteroids[i];
+        if (dist(a, player) < a.r + player.r) { destroyAsteroid(i); hitPlayer(); }
       }
 
       for (let i = orbs.length - 1; i >= 0; i--) {
@@ -1297,255 +939,12 @@
       else if (gameState === 'help') drawHelp();
       else if (gameState === 'playing' || gameState === 'gameover' || gameState === 'upgrade') {
         drawStars();
-        if (defenseMode) drawDefenseMode();
-        else { drawOrbs(); drawAsteroids(); drawBossShips(); drawBoss(); }
+        drawOrbs(); drawAsteroids(); drawBossShips(); drawBoss();
         drawBullets(); drawEnemyLasers(); drawDrone(); drawPlayer(); drawParticles(); drawUI();
         if (gameOver) drawGameOver();
         if (gameState === 'upgrade') drawUpgradeScreen();
-        if (defenseChoosingSlot !== null) drawTurretMenu();
       }
       ctx.restore();
-    }
-
-    function drawDefenseMode() {
-      // Шахта
-      if (defenseMine) {
-        ctx.save();
-        ctx.translate(defenseMine.x, defenseMine.y);
-        ctx.fillStyle = '#95a5a6';
-        ctx.strokeStyle = '#7f8c8d';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(0, 0, defenseMine.r, 0, Math.PI * 2);
-        ctx.fill(); ctx.stroke();
-        
-        // Блеск
-        ctx.fillStyle = 'rgba(255,255,255,0.2)';
-        ctx.beginPath();
-        ctx.arc(-defenseMine.r * 0.3, -defenseMine.r * 0.3, defenseMine.r * 0.3, 0, Math.PI * 2);
-        ctx.fill();
-        
-        // Полоска HP
-        const barWidth = defenseMine.r * 2;
-        const barHeight = 5;
-        const pct = defenseMine.hp / defenseMine.maxHp;
-        ctx.fillStyle = 'rgba(0,0,0,0.5)';
-        ctx.fillRect(-barWidth / 2, -defenseMine.r - 12, barWidth, barHeight);
-        ctx.fillStyle = '#f1c40f';
-        ctx.fillRect(-barWidth / 2, -defenseMine.r - 12, barWidth * pct, barHeight);
-        
-        // Подпись
-        ctx.fillStyle = '#f1c40f';
-        ctx.font = '11px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('ШАХТА', 0, defenseMine.r + 15);
-        ctx.textAlign = 'left';
-        
-        ctx.restore();
-      }
-      
-      // ВЕРТИКАЛЬНАЯ ЛАЗЕРНАЯ СТЕНА
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      
-      // Основная линия стены
-      const wallPulse = 0.7 + Math.sin(time * 3) * 0.3;
-      ctx.strokeStyle = `rgba(0, 255, 204, ${wallPulse})`;
-      ctx.shadowColor = '#00ffcc';
-      ctx.shadowBlur = 20;
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(defenseWallX, 0);
-      ctx.lineTo(defenseWallX, H);
-      ctx.stroke();
-      
-      // Дополнительная подсветка
-      ctx.strokeStyle = `rgba(0, 255, 204, 0.3)`;
-      ctx.lineWidth = 12;
-      ctx.beginPath();
-      ctx.moveTo(defenseWallX, 0);
-      ctx.lineTo(defenseWallX, H);
-      ctx.stroke();
-      
-      ctx.restore();
-      
-      // Слоты для турелей
-      for (const slot of defenseTurretSlots) {
-        ctx.strokeStyle = slot.turret ? '#2ecc71' : '#7f8c8d';
-        ctx.lineWidth = 2;
-        ctx.setLineDash(slot.turret ? [] : [5, 5]);
-        ctx.beginPath();
-        ctx.arc(slot.x, slot.y, 25, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        
-        if (slot.turret) {
-          const turretType = DEFENSE_TURRET_TYPES.find(t => t.id === slot.turret.type);
-          ctx.fillStyle = turretType.color;
-          ctx.shadowColor = turretType.color;
-          ctx.shadowBlur = 10;
-          ctx.beginPath();
-          ctx.arc(slot.x, slot.y, 15, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.shadowBlur = 0;
-          
-          // Дуло турели
-          let target = null, best = 999999;
-          for (const enemy of defenseEnemies) {
-            const d = Math.hypot(enemy.x - slot.x, enemy.y - slot.y);
-            if (d < best) { best = d; target = enemy; }
-          }
-          const angle = target ? Math.atan2(target.y - slot.y, target.x - slot.x) : 0;
-          ctx.save();
-          ctx.translate(slot.x, slot.y);
-          ctx.rotate(angle);
-          ctx.fillStyle = turretType.color;
-          ctx.fillRect(0, -3, 20, 6);
-          ctx.restore();
-        } else {
-          // Пустой слот - плюсик
-          ctx.strokeStyle = '#7f8c8d';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(slot.x - 8, slot.y);
-          ctx.lineTo(slot.x + 8, slot.y);
-          ctx.moveTo(slot.x, slot.y - 8);
-          ctx.lineTo(slot.x, slot.y + 8);
-          ctx.stroke();
-        }
-      }
-      
-      // Враги (развёрнутые правильно - носом влево, к игроку)
-      for (const enemy of defenseEnemies) {
-        ctx.save();
-        ctx.translate(enemy.x, enemy.y);
-        
-        ctx.fillStyle = enemy.color;
-        ctx.shadowColor = enemy.color;
-        ctx.shadowBlur = 10;
-        
-        // Рисуем корабль носом ВЛЕВО (к игроку)
-        ctx.beginPath();
-        ctx.moveTo(-enemy.r, 0); // Нос слева
-        ctx.lineTo(enemy.r * 0.7, -enemy.r * 0.6);
-        ctx.lineTo(enemy.r * 0.4, 0);
-        ctx.lineTo(enemy.r * 0.7, enemy.r * 0.6);
-        ctx.closePath();
-        ctx.fill();
-        
-        // Индикатор стреляющего врага
-        if (enemy.type === 'shooter') {
-          ctx.fillStyle = '#ffffff';
-          ctx.beginPath();
-          ctx.arc(0, 0, 3, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        
-        ctx.shadowBlur = 0;
-        const barWidth = enemy.r * 2;
-        const barHeight = 3;
-        const pct = enemy.hp / enemy.maxHp;
-        ctx.fillStyle = 'rgba(0,0,0,0.5)';
-        ctx.fillRect(-barWidth / 2, -enemy.r - 8, barWidth, barHeight);
-        ctx.fillStyle = '#ff3b6b';
-        ctx.fillRect(-barWidth / 2, -enemy.r - 8, barWidth * pct, barHeight);
-        
-        ctx.restore();
-      }
-    }
-
-    function drawTurretMenu() {
-      // Затемнение фона
-      ctx.fillStyle = 'rgba(0,0,0,0.7)';
-      ctx.fillRect(0, 0, W, H);
-      
-      const menuX = W / 2 - 250;
-      const menuY = H / 2 - 150;
-      const menuW = 500;
-      const menuH = 300;
-      
-      // Фон меню
-      ctx.fillStyle = 'rgba(23, 34, 46, 0.95)';
-      ctx.fillRect(menuX, menuY, menuW, menuH);
-      ctx.strokeStyle = '#f1c40f';
-      ctx.lineWidth = 3;
-      ctx.shadowColor = '#f1c40f';
-      ctx.shadowBlur = 15;
-      ctx.strokeRect(menuX, menuY, menuW, menuH);
-      ctx.shadowBlur = 0;
-      
-      // Заголовок
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '22px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('ВЫБЕРИ ТУРЕЛЬ', W / 2, menuY + 35);
-      
-      ctx.fillStyle = '#f1c40f';
-      ctx.font = '14px monospace';
-      ctx.fillText(`Доступно ресурсов: ${defenseResources}`, W / 2, menuY + 60);
-      
-      // Карточки турелей
-      for (let i = 0; i < DEFENSE_TURRET_TYPES.length; i++) {
-        const type = DEFENSE_TURRET_TYPES[i];
-        const cardX = menuX + 30 + i * 220;
-        const cardY = menuY + 90;
-        const cardW = 200;
-        const cardH = 170;
-        
-        const hover = mouseX >= cardX && mouseX <= cardX + cardW && mouseY >= cardY && mouseY <= cardY + cardH;
-        const canAfford = defenseResources >= type.cost;
-        
-        ctx.fillStyle = hover ? 'rgba(44, 62, 80, 0.9)' : 'rgba(26, 37, 47, 0.9)';
-        ctx.fillRect(cardX, cardY, cardW, cardH);
-        
-        ctx.strokeStyle = hover ? '#f1c40f' : (canAfford ? '#3498db' : '#555555');
-        ctx.lineWidth = 2;
-        if (hover) { ctx.shadowColor = '#f1c40f'; ctx.shadowBlur = 10; }
-        ctx.strokeRect(cardX, cardY, cardW, cardH);
-        ctx.shadowBlur = 0;
-        
-        // Иконка турели
-        ctx.fillStyle = type.color;
-        ctx.shadowColor = type.color;
-        ctx.shadowBlur = 10;
-        ctx.beginPath();
-        ctx.arc(cardX + cardW / 2, cardY + 30, 15, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.shadowBlur = 0;
-        
-        // Название
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '16px monospace';
-        ctx.fillText(type.name, cardX + cardW / 2, cardY + 70);
-        
-        // Описание
-        ctx.fillStyle = '#bdc3c7';
-        ctx.font = '11px monospace';
-        const words = type.desc.split(' ');
-        let line = '';
-        let yy = cardY + 95;
-        for (const word of words) {
-          const test = line + word + ' ';
-          if (ctx.measureText(test).width > cardW - 20) {
-            ctx.fillText(line.trim(), cardX + cardW / 2, yy);
-            line = word + ' ';
-            yy += 14;
-          } else line = test;
-        }
-        ctx.fillText(line.trim(), cardX + cardW / 2, yy);
-        
-        // Цена
-        ctx.fillStyle = canAfford ? '#f1c40f' : '#ff5555';
-        ctx.font = '14px monospace';
-        ctx.fillText(`${type.cost} ресурсов`, cardX + cardW / 2, cardY + cardH - 15);
-      }
-      
-      // Подсказка
-      ctx.fillStyle = '#bdc3c7';
-      ctx.font = '12px monospace';
-      ctx.fillText('ESC - отмена', W / 2, menuY + menuH - 10);
-      
-      ctx.textAlign = 'left';
     }
 
     function drawStars() {
@@ -1660,10 +1059,10 @@
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
       for (const b of bullets) {
         ctx.save(); ctx.translate(b.x, b.y);
-        ctx.fillStyle = b.color; ctx.shadowColor = b.color; ctx.shadowBlur = b.isRailgun ? 20 : 10;
-        if (b.pierce || b.isRailgun) {
+        ctx.fillStyle = b.color; ctx.shadowColor = b.color; ctx.shadowBlur = 10;
+        if (b.pierce) {
           ctx.rotate(Math.atan2(b.vy, b.vx));
-          ctx.fillRect(b.isRailgun ? -20 : -12, b.isRailgun ? -3 : -2, b.isRailgun ? 40 : 24, b.isRailgun ? 6 : 4);
+          ctx.fillRect(-12, -2, 24, 4);
         } else {
           ctx.beginPath(); ctx.arc(0, 0, b.r, 0, Math.PI * 2); ctx.fill();
         }
@@ -1675,11 +1074,27 @@
     function drawEnemyLasers() {
       ctx.save(); ctx.globalCompositeOperation = 'lighter';
       for (const l of enemyLasers) {
-        ctx.save(); ctx.translate(l.x, l.y);
-        ctx.rotate(Math.atan2(l.vy, l.vx));
-        ctx.fillStyle = l.color; ctx.shadowColor = l.color; ctx.shadowBlur = 10;
-        ctx.fillRect(-12, -2, 24, 4);
-        ctx.restore();
+        if (l.isMiniMeteor) {
+          if (l.state === 'freeze') {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(255,120,190,0.55)'; ctx.lineWidth = 2; ctx.setLineDash([6, 6]);
+            ctx.beginPath(); ctx.moveTo(l.x, l.y); ctx.lineTo(player.x, player.y); ctx.stroke();
+            ctx.restore();
+          }
+          ctx.save(); ctx.translate(l.x, l.y);
+          const pulse = l.state === 'freeze' ? 1 + Math.sin(time * 25) * 0.12 : (l.state === 'charging' ? (Math.sin(time * 15) > 0 ? 1.2 : 0.4) : 1);
+          ctx.globalAlpha = l.state === 'charging' ? (Math.sin(time * 15) > 0 ? 1.0 : 0.3) : 1.0;
+          ctx.fillStyle = l.color; ctx.shadowColor = l.color; ctx.shadowBlur = 16;
+          ctx.beginPath(); ctx.arc(0, 0, l.r * pulse, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#e8d5ff'; ctx.beginPath(); ctx.arc(0, 0, l.r * 0.45 * pulse, 0, Math.PI * 2); ctx.fill();
+          ctx.restore(); ctx.globalAlpha = 1.0;
+        } else {
+          ctx.save(); ctx.translate(l.x, l.y);
+          ctx.rotate(Math.atan2(l.vy, l.vx));
+          ctx.fillStyle = l.color; ctx.shadowColor = l.color; ctx.shadowBlur = 10;
+          ctx.fillRect(-12, -2, 24, 4);
+          ctx.restore();
+        }
       }
       ctx.restore();
     }
@@ -1710,13 +1125,7 @@
     function drawUI() {
       const diff = getDifficulty();
       ctx.fillStyle = '#eaf2ff'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.font = '18px monospace';
-      if (defenseMode) {
-        ctx.fillText(`Волна: ${defenseWave}`, 14, 28);
-        ctx.fillStyle = '#f1c40f';
-        ctx.fillText(`Ресурсы: ${defenseResources}`, 14, 52);
-        ctx.fillStyle = '#eaf2ff';
-        ctx.fillText(`Врагов: ${defenseEnemies.length}`, 14, 76);
-      } else if (boss) {
+      if (boss) {
         ctx.fillText(`Счёт: ${Math.floor(score)} (БОСС!)`, 14, 28);
       } else {
         ctx.fillText(`Счёт: ${Math.floor(score)}`, 14, 28);
@@ -1753,12 +1162,9 @@
       ctx.font = '24px monospace';
       ctx.fillText(`Счёт: ${Math.floor(score)} | Макс. комбо: x${maxCombo}`, W / 2, H / 2 - 10);
       ctx.font = '18px monospace';
-      if (defenseMode) {
-        ctx.fillText(`Волна: ${defenseWave - 1}`, W / 2, H / 2 + 25);
-      }
-      ctx.fillText(`Монеты за забег: ${runStats.coins} | Всего монет: ${wallet.coins}`, W / 2, H / 2 + 50);
-      ctx.fillText(`Рекорд: ${stats.bestScore}`, W / 2, H / 2 + 80);
-      ctx.fillStyle = '#f1c40f'; ctx.fillText('Нажми R, чтобы начать заново', W / 2, H / 2 + 115);
+      ctx.fillText(`Монеты за забег: ${runStats.coins} | Всего монет: ${wallet.coins}`, W / 2, H / 2 + 25);
+      ctx.fillText(`Рекорд: ${stats.bestScore}`, W / 2, H / 2 + 55);
+      ctx.fillStyle = '#f1c40f'; ctx.fillText('Нажми R, чтобы начать заново', W / 2, H / 2 + 90);
       ctx.textAlign = 'left';
     }
 
@@ -1788,11 +1194,10 @@
       ctx.fillText('КОСМИЧЕСКИЙ КОРАБЛИК', W / 2, 100); ctx.shadowBlur = 0;
       ctx.font = '18px monospace'; ctx.fillStyle = '#f1c40f'; ctx.fillText(`Монеты: ${wallet.coins}`, W / 2, 140);
       ctx.textAlign = 'left';
-      if (drawButton('ИГРАТЬ', W / 2 - 100, 180, 200, 45)) { reset(); gameState = 'playing'; playSound('click'); }
-      if (drawButton('ОБОРОНА', W / 2 - 100, 235, 200, 45)) { startDefenseMode(); playSound('click'); }
-      if (drawButton('МАГАЗИН', W / 2 - 100, 290, 200, 45)) { gameState = 'shop'; playSound('click'); }
-      if (drawButton('НАСТРОЙКИ', W / 2 - 100, 345, 200, 45)) { gameState = 'settings'; playSound('click'); }
-      if (drawButton('РЕКОРДЫ', W / 2 - 100, 400, 200, 45)) { gameState = 'records'; playSound('click'); }
+      if (drawButton('ИГРАТЬ', W / 2 - 100, 200, 200, 50)) { reset(); gameState = 'playing'; playSound('click'); }
+      if (drawButton('МАГАЗИН', W / 2 - 100, 270, 200, 50)) { gameState = 'shop'; playSound('click'); }
+      if (drawButton('НАСТРОЙКИ', W / 2 - 100, 340, 200, 50)) { gameState = 'settings'; playSound('click'); }
+      if (drawButton('РЕКОРДЫ', W / 2 - 100, 410, 200, 50)) { gameState = 'records'; playSound('click'); }
       ctx.fillStyle = '#bdc3c7'; ctx.font = '14px monospace'; ctx.textAlign = 'center';
       ctx.fillText('Управление находится в настройках → подсказки', W / 2, H - 15); ctx.textAlign = 'left';
     }
@@ -1830,7 +1235,7 @@
 
     function drawHelp() {
       ctx.fillStyle = '#ffffff'; ctx.font = '30px monospace'; ctx.textAlign = 'center'; ctx.fillText('ПОДСКАЗКИ / УПРАВЛЕНИЕ', W / 2, 60);
-      ctx.textAlign = 'left'; ctx.font = '16px monospace';
+      ctx.textAlign = 'left'; ctx.font = '18px monospace';
       const lines = [
         'WASD / стрелки — движение',
         'Пробел — стрельба',
@@ -1839,16 +1244,14 @@
         'B — бомба',
         'M — звук вкл/выкл',
         'N — музыка вкл/выкл',
-        'Esc — меню / отмена',
+        'Esc — меню',
         'R — рестарт после смерти',
         '',
-        'Режим Обороны:',
-        'Стреляй по шахте (слева) чтобы добывать ресурсы',
-        'Кликай по слотам (с +) чтобы строить турели',
-        'Вертикальная лазерная стена защищает от врагов',
-        'Стреляющие враги (фиолетовые) — особая редкая разновидность'
+        'На телефоне:',
+        'Левая половина экрана — джойстик',
+        'Справа кнопки: огонь, бомба, рывок, время'
       ];
-      lines.forEach((line, i) => { ctx.fillText(line, W / 2 - 320, 110 + i * 25); });
+      lines.forEach((line, i) => { ctx.fillText(line, W / 2 - 320, 120 + i * 30); });
       if (drawButton('НАЗАД', W / 2 - 100, 470, 200, 50)) { gameState = 'settings'; playSound('click'); }
     }
 
@@ -1863,10 +1266,9 @@
         `Всего времени в игре: ${formatTime(stats.totalTime)}`,
         `Всего заработано монет: ${stats.totalCoins}`,
         `Текущие монеты: ${wallet.coins}`,
-        `Всего забегов: ${stats.runs}`,
-        `Макс. волна в Обороне: ${stats.defenseWaves}`
+        `Всего забегов: ${stats.runs}`
       ];
-      lines.forEach((line, i) => { ctx.fillText(line, W / 2 - 280, 120 + i * 36); });
+      lines.forEach((line, i) => { ctx.fillText(line, W / 2 - 280, 130 + i * 38); });
       if (drawButton('НАЗАД', W / 2 - 100, 470, 200, 50)) { gameState = 'menu'; playSound('click'); }
     }
 
